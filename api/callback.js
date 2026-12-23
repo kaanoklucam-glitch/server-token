@@ -1,10 +1,14 @@
+// Shopify onayından dönüş: tüm parametreleri (state ve host dahil) olduğu gibi
+// sayfaya taşır. hmac doğrulaması eksiksiz listeye ihtiyaç duyar.
 export default function handler(req, res) {
-  const { code, shop, hmac, timestamp } = req.query;
+  const query = new URL(req.url, 'http://localhost').searchParams;
 
-  if (!code) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+
+  if (!query.get('code')) {
     return res.status(400).send('code parametresi eksik.');
   }
 
-  const params = new URLSearchParams({ code, shop: shop || '', hmac: hmac || '', timestamp: timestamp || '' });
-  return res.redirect(302, `/?${params.toString()}`);
+  return res.redirect(302, `/?${query.toString()}`);
 }
