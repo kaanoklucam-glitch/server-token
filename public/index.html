@@ -91,6 +91,7 @@
     .msg.ok { background: #0a1a05; border-color: #2a4a1a; color: #96bf48; }
 
     details { margin-top: 16px; font-size: 13px; }
+    details.card { margin-top: 0; padding: 16px 26px; }
     details[open] summary { margin-bottom: 14px; }
     summary { cursor: pointer; color: #94a3b8; }
     code { font-family: var(--mono); color: #96bf48; word-break: break-all; }
@@ -126,6 +127,17 @@
     <div class="value" id="forwardUrl"></div>
     <button class="btn primary" data-copy="forwardUrl">Adresi kopyala</button>
   </section>
+
+  <details class="card" id="setupCard">
+    <summary>Yeni app açarken: App kurulum ayarları</summary>
+    <p class="desc">Dev Dashboard'da app sürümünü oluştururken bu adresleri gir.</p>
+    <span class="label">App URL</span>
+    <div class="value" id="appUrl">https://localhost/new-install</div>
+    <button class="btn small" type="button" data-copy="appUrl">Kopyala</button>
+    <span class="label" style="margin-top:18px">Redirect URL (farklı organizasyondaki mağazalar için şart)</span>
+    <div class="value" id="setupRedirect"></div>
+    <button class="btn small" type="button" data-copy="setupRedirect">Kopyala</button>
+  </details>
 
   <form class="card active" id="formCard">
     <h2>App bilgileri</h2>
@@ -164,6 +176,19 @@
       </label>
     </details>
   </form>
+
+  <details class="card" id="refreshCard">
+    <summary>Kayıtlı refresh token'ım var</summary>
+    <form id="refreshForm">
+      <p class="desc">Yukarıdaki app bilgilerini doldur, son refresh token'ı yapıştır. Mağaza onayı gerekmez.</p>
+      <div class="field">
+        <label for="savedRefresh">Refresh token</label>
+        <input type="password" id="savedRefresh" autocomplete="off" required>
+      </div>
+      <button class="btn primary" type="submit" id="useRefresh">Yeni token al</button>
+      <div id="refreshMsg" role="status"></div>
+    </form>
+  </details>
 
   <section class="card active" id="linkCard" hidden>
     <h2>Mağaza onayı</h2>
@@ -242,6 +267,7 @@
     application_cannot_be_found: "Client ID bulunamadı. Dev Dashboard'dan yeniden kopyala.",
     invalid_client: 'Client ID veya Client Secret yanlış.',
   };
+  const DEAD_REFRESH = 'Refresh token geçersiz: süresi dolmuş, yenisiyle değişmiş ya da app kaldırılmış olabilir. Onay linkiyle yeniden al.';
 
   let state = JSON.parse(sessionStorage.getItem(STORE_KEY) || '{}');
 
@@ -278,7 +304,8 @@
     }
     const data = await res.json().catch(() => ({ message: `Sunucu hatası (HTTP ${res.status}).` }));
     if (!res.ok) {
-      const err = new Error(HINTS[data.error] || data.message || 'Bilinmeyen hata.');
+      const deadRefresh = action === 'refresh_token' && res.status === 401 && data.error === 'invalid_request';
+      const err = new Error(deadRefresh ? DEAD_REFRESH : HINTS[data.error] || data.message || 'Bilinmeyen hata.');
       err.code = data.error;
       throw err;
     }
@@ -318,6 +345,7 @@
   }
 
   function saveToken(data, kind) {
+    show('resultMsg');
     const now = Date.now();
     save({
       token: {
@@ -418,6 +446,29 @@
     if (readForm()) showLink('Onay linki hazır.');
   });
 
+  $('refreshForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    show('refreshMsg');
+    if (!readForm()) return;
+    busy($('useRefresh'), async () => {
+      try {
+        const data = await api('refresh_token', {
+          shop: state.shop,
+          client_id: state.clientId,
+          client_secret: state.clientSecret,
+          refresh_token: $('savedRefresh').value.trim(),
+        });
+        saveToken(data, 'authorization_code');
+        $('savedRefresh').value = '';
+        $('refreshCard').open = false;
+        show('resultMsg', 'ok', 'Yenilendi. Yeni refresh token\'ı kaydet, eskisi geçersiz kalacak.');
+        $('resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (err) {
+        show('refreshMsg', 'error', err.message);
+      }
+    });
+  });
+
   $('usePasted').addEventListener('click', () => {
     const text = $('callbackUrl').value.trim();
     const query = text.includes('?') ? text.slice(text.indexOf('?') + 1).split('#')[0] : '';
@@ -493,6 +544,7 @@
   })();
 
   (function start() {
+    $('setupRedirect').textContent = REDIRECT_URI;
     $('shop').value = state.shop || '';
     $('clientId').value = state.clientId || '';
     $('clientSecret').value = state.clientSecret || '';
@@ -506,7 +558,7 @@
     if (hasCode && !state.nonce) {
       $('forwardUrl').textContent = `${location.origin}/?${query}`;
       $('forwardCard').hidden = false;
-      $('formCard').hidden = true;
+      for (const id of ['formCard', 'setupCard', 'refreshCard']) $(id).hidden = true;
       return;
     }
     if (state.nonce && state.authUrl) renderLink(state.authUrl);
